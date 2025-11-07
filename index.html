@@ -1,0 +1,270 @@
+<!--
+Live Weather Dashboard
+Single-file HTML + JS dashboard using OpenWeatherMap API and Chart.js
+Instructions:
+1. Sign up at https://openweathermap.org/ and get an API key.
+2. Replace the value of API_KEY in the script below with your key or use a backend proxy (recommended for production).
+3. To run locally, serve this file with a static server (e.g. `npx http-server` or `python -m http.server`) to avoid CORS issues.
+
+Features included:
+- Search by city
+- 'Use my location' via Geolocation API
+- Current weather (temp, feels like, humidity, wind, description, icon)
+- 5-day forecast chart using Chart.js (temperature over time)
+- Auto-refresh (configurable interval)
+- Simple, responsive layout and subtle animations (Tailwind-like styles in plain CSS)
+-->
+
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Live Weather Dashboard</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&display=swap" rel="stylesheet">
+  <style>
+    :root{--bg:#0f1724;--card:#0b1220;--muted:#9aa4b2;--accent:#60a5fa}
+    *{box-sizing:border-box;font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,'Helvetica Neue',Arial}
+    body{margin:0;background:linear-gradient(180deg,#071023 0%,#071428 100%);color:#e6eef6;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:28px}
+    .container{width:100%;max-width:1100px}
+    header{display:flex;align-items:center;justify-content:space-between;margin-bottom:18px}
+    h1{font-size:20px;margin:0}
+    .controls{display:flex;gap:8px}
+    input.search{padding:10px 12px;border-radius:10px;border:1px solid rgba(255,255,255,0.06);background:#071427;color:inherit;outline:none;width:220px}
+    button{background:var(--accent);border:none;padding:10px 12px;border-radius:10px;color:#04203a;font-weight:600;cursor:pointer}
+    .grid{display:grid;grid-template-columns:1fr 420px;gap:18px}
+    .card{background:linear-gradient(180deg,rgba(255,255,255,0.02),rgba(255,255,255,0.01));padding:16px;border-radius:12px;box-shadow:0 8px 22px rgba(2,6,23,0.6)}
+    .current{display:flex;gap:16px;align-items:center}
+    .temp{font-size:48px;font-weight:700}
+    .meta{color:var(--muted)}
+    .info-row{display:flex;gap:12px;margin-top:12px}
+    .info-item{background:rgba(255,255,255,0.02);padding:8px;border-radius:8px;min-width:80px;text-align:center}
+    canvas{max-width:100%}
+    footer{margin-top:14px;color:var(--muted);font-size:13px}
+    @media (max-width:920px){.grid{grid-template-columns:1fr} .controls{flex-wrap:wrap} input.search{width:100%}}
+  </style>
+  <!-- Chart.js CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>Live Weather Dashboard</h1>
+      <div class="controls">
+        <input id="cityInput" class="search" placeholder="Enter city (e.g. Mumbai)" />
+        <button id="searchBtn">Search</button>
+        <button id="locBtn">Use my location</button>
+      </div>
+    </header>
+
+    <main class="grid">
+      <section class="card" id="mainCard">
+        <div id="currentSection">
+          <div class="current">
+            <div>
+              <div id="cityName">—</div>
+              <div class="meta" id="desc">—</div>
+              <div style="height:8px"></div>
+              <div class="temp" id="temp">--°C</div>
+            </div>
+            <div style="margin-left:auto;text-align:center">
+              <img id="weatherIcon" src="" alt="" width="96" height="96" style="display:block" />
+              <div class="meta" id="feels">Feels like: --°C</div>
+            </div>
+          </div>
+
+          <div class="info-row">
+            <div class="info-item"><div class="meta">Humidity</div><div id="humidity">--%</div></div>
+            <div class="info-item"><div class="meta">Wind</div><div id="wind">-- m/s</div></div>
+            <div class="info-item"><div class="meta">Pressure</div><div id="pressure">-- hPa</div></div>
+            <div class="info-item"><div class="meta">Sunrise</div><div id="sunrise">--:--</div></div>
+          </div>
+
+        </div>
+
+        <hr style="margin:14px 0;border-color:rgba(255,255,255,0.04)" />
+
+        <div>
+          <h3 style="margin:0 0 8px 0">5-Day Forecast (3-hour steps)</h3>
+          <canvas id="forecastChart" height="160"></canvas>
+        </div>
+
+        <footer>Data provided by OpenWeatherMap • Auto-refresh every <span id="refreshIntervalLabel">5</span> minutes</footer>
+      </section>
+
+      <aside class="card">
+        <h3 style="margin-top:0">Controls & Tips</h3>
+        <p class="meta">Type a city and click <strong>Search</strong>, or click <strong>Use my location</strong> to let the browser detect your coordinates.</p>
+        <hr style="border-color:rgba(255,255,255,0.04)" />
+        <div style="display:flex;flex-direction:column;gap:8px">
+          <label class="meta">Auto-refresh interval (minutes):</label>
+          <input type="range" id="refreshRange" min="1" max="30" value="5" />
+          <button id="toggleUnits">Toggle °C / °F</button>
+          <button id="exportBtn">Export snapshot (JSON)</button>
+        </div>
+        <hr style="border-color:rgba(255,255,255,0.04)" />
+        <div>
+          <h4 style="margin:6px 0">Debug / Status</h4>
+          <pre id="status" style="white-space:pre-wrap;color:var(--muted);font-size:13px">Ready</pre>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+<script>
+// === CONFIG ===
+const API_KEY = 'REPLACE_WITH_YOUR_OPENWEATHERMAP_API_KEY'; // <-- Put your API key here for testing
+let units = 'metric'; // 'metric' or 'imperial'
+let refreshIntervalMin = 5;
+let autoRefreshTimer = null;
+// ==============
+
+const elements = {
+  cityInput: document.getElementById('cityInput'),
+  searchBtn: document.getElementById('searchBtn'),
+  locBtn: document.getElementById('locBtn'),
+  cityName: document.getElementById('cityName'),
+  desc: document.getElementById('desc'),
+  temp: document.getElementById('temp'),
+  feels: document.getElementById('feels'),
+  humidity: document.getElementById('humidity'),
+  wind: document.getElementById('wind'),
+  pressure: document.getElementById('pressure'),
+  sunrise: document.getElementById('sunrise'),
+  weatherIcon: document.getElementById('weatherIcon'),
+  status: document.getElementById('status'),
+  refreshRange: document.getElementById('refreshRange'),
+  refreshIntervalLabel: document.getElementById('refreshIntervalLabel'),
+  toggleUnits: document.getElementById('toggleUnits'),
+  exportBtn: document.getElementById('exportBtn')
+};
+
+// Chart setup
+const ctx = document.getElementById('forecastChart').getContext('2d');
+let forecastChart = new Chart(ctx, {
+  type: 'line',
+  data: {labels: [], datasets: [{label: 'Temp', data: [], tension:0.3, fill: true}]},
+  options: {scales:{x:{display:true},y:{display:true}}}
+});
+
+function logStatus(msg){ elements.status.textContent = msg }
+
+async function fetchWeatherByCity(city){
+  try{
+    logStatus('Fetching weather for ' + city + '...');
+    const geoRes = await fetch(`https://api.openweathermap.org/geo/1.0/direct?q=${encodeURIComponent(city)}&limit=1&appid=${API_KEY}`);
+    const geo = await geoRes.json();
+    if(!geo || geo.length===0) throw new Error('Location not found');
+    const {lat, lon, name, country} = geo[0];
+    await fetchAndRender(lat, lon, `${name}, ${country}`);
+  }catch(err){
+    logStatus('Error: ' + err.message);
+    alert('Could not find that city: ' + err.message);
+  }
+}
+
+async function fetchAndRender(lat, lon, niceName){
+  try{
+    logStatus('Fetching current + forecast...');
+    const weatherURL = `https://api.openweathermap.org/data/2.5/weather?lat=${lat}&lon=${lon}&units=${units}&appid=${API_KEY}`;
+    const forecastURL = `https://api.openweathermap.org/data/2.5/forecast?lat=${lat}&lon=${lon}&units=${units}&appid=${API_KEY}`;
+
+    const [wRes, fRes] = await Promise.all([fetch(weatherURL), fetch(forecastURL)]);
+    if(!wRes.ok||!fRes.ok) throw new Error('API response not ok');
+    const w = await wRes.json();
+    const f = await fRes.json();
+
+    renderCurrent(w, niceName);
+    renderForecast(f);
+    logStatus('Last updated: ' + new Date().toLocaleString());
+  }catch(err){
+    logStatus('Error fetching data: ' + err.message);
+  }
+}
+
+function renderCurrent(w, niceName){
+  const c = niceName || (w.name + ', ' + (w.sys && w.sys.country || ''));
+  elements.cityName.textContent = c;
+  elements.desc.textContent = w.weather?.[0]?.description || '-';
+  elements.temp.textContent = Math.round(w.main.temp) + (units==='metric'? '°C' : '°F');
+  elements.feels.textContent = 'Feels like: ' + Math.round(w.main.feels_like) + (units==='metric'? '°C' : '°F');
+  elements.humidity.textContent = w.main.humidity + '%';
+  elements.wind.textContent = (w.wind.speed || '-') + (units==='metric'? ' m/s' : ' mph');
+  elements.pressure.textContent = (w.main.pressure || '-') + ' hPa';
+  if(w.sys && w.sys.sunrise){
+    const d = new Date(w.sys.sunrise * 1000);
+    elements.sunrise.textContent = d.toLocaleTimeString();
+  }
+  const icon = w.weather?.[0]?.icon;
+  if(icon) elements.weatherIcon.src = `https://openweathermap.org/img/wn/${icon}@2x.png`;
+}
+
+function renderForecast(f){
+  const labels = f.list.map(it => {
+    const dt = new Date(it.dt * 1000);
+    return dt.toLocaleString();
+  });
+  const temps = f.list.map(it => Math.round(it.main.temp));
+  forecastChart.data.labels = labels;
+  forecastChart.data.datasets[0].data = temps;
+  forecastChart.update();
+}
+
+// Geolocation
+function useMyLocation(){
+  if(!navigator.geolocation){ alert('Geolocation not supported'); return }
+  logStatus('Getting coordinates from browser...');
+  navigator.geolocation.getCurrentPosition(pos => {
+    const {latitude, longitude} = pos.coords;
+    fetchAndRender(latitude, longitude, null);
+  }, err => {
+    logStatus('Geolocation error: ' + err.message);
+    alert('Could not get location: ' + err.message);
+  })
+}
+
+// Auto refresh
+function startAutoRefresh(latLon){
+  if(autoRefreshTimer) clearInterval(autoRefreshTimer);
+  autoRefreshTimer = setInterval(() => {
+    // Re-run last search using current displayed city if possible
+    const city = elements.cityName.textContent;
+    if(city && city!=='—'){
+      // try a quick geocoding by city name
+      fetchWeatherByCity(city.split(',')[0]);
+    }
+  }, refreshIntervalMin * 60 * 1000);
+}
+
+// UI wiring
+elements.searchBtn.onclick = () => { const city = elements.cityInput.value.trim(); if(city) fetchWeatherByCity(city) };
+elements.locBtn.onclick = useMyLocation;
+elements.refreshRange.oninput = (e) => { refreshIntervalMin = Number(e.target.value); elements.refreshIntervalLabel.textContent = refreshIntervalMin; startAutoRefresh(); };
+elements.toggleUnits.onclick = () => { units = units==='metric' ? 'imperial' : 'metric'; elements.toggleUnits.textContent = units==='metric' ? 'Switch to °F' : 'Switch to °C'; const city = elements.cityName.textContent; if(city && city!=='—') fetchWeatherByCity(city.split(',')[0]); };
+elements.exportBtn.onclick = () => {
+  const snapshot = {
+    city: elements.cityName.textContent,
+    temp: elements.temp.textContent,
+    description: elements.desc.textContent,
+    timestamp: new Date().toISOString()
+  };
+  const blob = new Blob([JSON.stringify(snapshot, null, 2)], {type:'application/json'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a'); a.href = url; a.download = 'weather-snapshot.json'; a.click(); URL.revokeObjectURL(url);
+}
+
+// Initial demo: show Mumbai (fallback) if API key provided
+window.addEventListener('load', () => {
+  elements.refreshIntervalLabel.textContent = refreshIntervalMin;
+  if(API_KEY==='REPLACE_WITH_YOUR_OPENWEATHERMAP_API_KEY'){
+    logStatus('No API key configured. Replace API_KEY in the script to fetch real data.');
+    // Demo with static sample data could be inserted here.
+  } else {
+    fetchWeatherByCity('Mumbai');
+    startAutoRefresh();
+  }
+});
+</script>
+</body>
+</html>
